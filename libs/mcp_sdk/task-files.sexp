@@ -1,0 +1,267 @@
+(mount Std)
+
+(add
+  (module TaskFiles
+    (doc "Low-level per-task JSON file storage in a trusted private directory. Uses Std.Files only.")
+
+    (let lock_name ".lock")
+    (let file_prefix "task-")
+    (let file_suffix ".json")
+    (let temp_prefix ".task-")
+    (let temp_suffix ".tmp")
+    (let max_file_bytes 1048576)
+
+    (fn parse_dir ((dir String))
+      (returns (at (global) Std.Files.Path)) (effects) (errors (:mcp.storage String))
+      (if (Std.String.is_empty dir)
+        (error (:mcp.storage "Task storage directory path cannot be empty"))
+        (match (Std.Files.Path.parse dir)
+          (path path)
+          ((error (:fs.invalid_path _)) (error (:mcp.storage "Invalid task storage directory path"))))))
+
+    (fn child_path ((base Std.Files.Path) (name String))
+      (returns (at (global) Std.Files.Path)) (effects) (errors (:mcp.storage String))
+      (match (Std.Files.Path.push_segment base name)
+        (path path)
+        ((error (:fs.invalid_path _)) (error (:mcp.storage "Invalid task file path")))))
+
+    (fn digest_id ((id String))
+      (returns (at (global) String)) (effects) (errors (:mcp.storage String))
+      (if (Std.String.is_empty id)
+        (error (:mcp.storage "Task identifier cannot be empty"))
+        (Std.Bytes.to_hex (Std.Crypto.Hash.sha256 (Std.String.to_bytes id)))))
+
+    (fn task_filename ((digest String)) (returns (at (global) String)) (effects) (errors)
+      (interpolate (hole file_prefix) (hole digest) (hole file_suffix)))
+
+    (fn temp_filename ((digest String)) (returns (at (global) String)) (effects) (errors)
+      (interpolate (hole temp_prefix) (hole digest) (hole temp_suffix)))
+
+    (fn is_lower_hex64 ((text String)) (returns Bool) (effects) (errors)
+      (if (!= (Std.String.byte_len text) 64)
+        false
+        (do
+          (let (mut i) 0)
+          (let (mut ok) true)
+          (while (&& ok (< i 64))
+            (let b (Std.Byte.to_int (Std.String.byte_at text i)))
+            (if (Std.Bool.not (|| (&& (>= b 48) (<= b 57)) (&& (>= b 97) (<= b 102))))
+              (set ok false))
+            (set i (+ i 1)))
+          ok)))
+
+    (fn task_stem ((name String)) (returns (at (global) (Std.Option String))) (effects) (errors)
+      (match (Std.String.strip_prefix name (~prefix file_prefix))
+        (Std.Option.None Std.Option.None)
+        ((Std.Option.Some rest) (Std.String.strip_suffix rest (~suffix file_suffix)))))
+
+    (fn extract_task_id ((value Std.Wire.Value))
+      (returns (at (global) String)) (effects) (errors (:mcp.storage String))
+      (match value
+        ((Std.Wire.Value.Object fields)
+          (match (Std.Map.get fields "taskId")
+            ((Std.Option.Some (Std.Wire.Value.String id))
+              (if (Std.String.is_empty id)
+                (error (:mcp.storage "Task data taskId cannot be empty"))
+                (Std.Clone.clone id)))
+            (_ (error (:mcp.storage "Task data must contain a string taskId")))))
+        (_ (error (:mcp.storage "Task data must be a JSON object")))))
+
+    (fn map_dir_error ((err Std.Files.DirError))
+      (returns (at (global) String)) (effects) (errors)
+      (match err
+        (:fs.permission_denied "Permission denied creating task storage directory")
+        (:fs.not_directory "Task storage parent path is not a directory")
+        (:fs.already_exists "Task storage directory path already exists as a file")
+        (:fs.escapes_root "Task storage directory path escapes allowed root")
+        ((:fs.io _) "I/O error creating task storage directory")))
+
+    (fn map_list_error ((err Std.Files.ListDirError))
+      (returns (at (global) String)) (effects) (errors)
+      (match err
+        (:fs.not_found "Task storage directory not found")
+        (:fs.permission_denied "Permission denied listing task storage directory")
+        (:fs.not_directory "Task storage path is not a directory")
+        (:fs.escapes_root "Task storage directory path escapes allowed root")
+        ((:fs.io _) "I/O error listing task storage directory")))
+
+    (fn map_read_error ((err Std.Files.ReadError))
+      (returns (at (global) String)) (effects) (errors)
+      (match err
+        (:fs.not_found "Task file not found")
+        (:fs.permission_denied "Permission denied reading task file")
+        (:fs.is_directory "Task file path is a directory")
+        (:fs.escapes_root "Task file path escapes allowed root")
+        ((:fs.io _) "I/O error reading task file")))
+
+    (fn map_write_error ((err Std.Files.WriteError) (action String))
+      (returns (at (global) String)) (effects) (errors)
+      (match err
+        (:fs.not_found (interpolate "Parent directory not found while " (hole action)))
+        (:fs.permission_denied (interpolate "Permission denied while " (hole action)))
+        (:fs.is_directory (interpolate "Unexpected directory while " (hole action)))
+        (:fs.not_directory (interpolate "Parent path is not a directory while " (hole action)))
+        (:fs.escapes_root (interpolate "Path escapes allowed root while " (hole action)))
+        ((:fs.io _) (interpolate "I/O error while " (hole action)))))
+
+    (fn map_open_write_error ((err Std.Files.OpenWriteError))
+      (returns (at (global) String)) (effects) (errors)
+      (match err
+        (:fs.not_found "Task storage directory not found while staging task file")
+        (:fs.permission_denied "Permission denied staging temporary task file")
+        (:fs.is_directory "Temporary task file path is a directory")
+        (:fs.not_directory "Task storage path is not a directory while staging task file")
+        (:fs.already_exists "Temporary task file already exists")
+        (:fs.escapes_root "Temporary task file path escapes allowed root")
+        ((:fs.io _) "I/O error staging temporary task file")))
+
+    (fn read_bounded ((path Std.Files.Path))
+      (returns (at (global) Std.Bytes)) (effects Std.Files.Read.Service) (errors (:mcp.storage String))
+      (do
+        (let buf (Std.Bytes.Buf.new))
+        (let total
+          (match (Std.Files.read_prefix_into path buf (~max_bytes (+ max_file_bytes 1)))
+            (size size)
+            ((error err) (error (:mcp.storage (map_read_error err))))))
+        (if (|| (> total max_file_bytes) (> (Std.Bytes.Buf.len buf) max_file_bytes))
+          (error (:mcp.storage "Task file exceeds maximum size"))
+          (Std.Bytes.Buf.take buf))))
+
+    (fn stage_temp ((tmp_path Std.Files.Path) (encoded Std.Bytes))
+      (returns Unit) (effects Std.Files.Write.Service) (errors (:mcp.storage String))
+      (do
+        (let writer
+          (match (Std.Files.open_write tmp_path (~mode Std.Files.WriteMode.CreateNew))
+            (w w)
+            ((error err) (error (:mcp.storage (map_open_write_error err))))))
+        (match (Std.Io.Write.write writer (Std.Bytes.slice encoded))
+          (_ ())
+          ((error (:fs.io _))
+            (do
+              (match (Std.Files.Writer.finish writer) (_ ()) ((error _) ()))
+              (error (:mcp.storage "I/O error writing temporary task file")))))
+        (match (Std.Files.Writer.finish writer)
+          (_ ())
+          ((error (:fs.io _)) (error (:mcp.storage "I/O error closing temporary task file"))))))
+
+    (fn cleanup_temp ((tmp_path Std.Files.Path))
+      (returns Unit) (effects Std.Files.Write.Service) (errors)
+      (match (Std.Files.remove_file tmp_path)
+        (_ ())
+        ((error _) ())))
+
+    (fn lock
+      (doc "Create the storage directory if necessary and acquire an exclusive lock on a stable lock file for the caller's lifetime.")
+      ((dir String))
+      (returns (at (local) Std.Files.Lock))
+      (effects Std.Files.Write.Service)
+      (errors (:mcp.storage String))
+      (do
+        (let base (parse_dir dir))
+        (match (Std.Files.create_dir_all base)
+          (_ ())
+          ((error err) (error (:mcp.storage (map_dir_error err)))))
+        (let lock_path (child_path base lock_name))
+        (match (Std.Files.Lock.acquire lock_path)
+          (guard guard)
+          ((error err) (error (:mcp.storage (map_write_error err "acquiring task storage lock")))))))
+
+    (fn load
+      (doc "Enumerate and strictly parse all per-task JSON files in dir, ignoring lock, temp, and unrelated files.")
+      ((dir String))
+      (returns (at (global) (Std.Map String Std.Wire.Value)))
+      (effects Std.Files.Read.Service)
+      (errors (:mcp.storage String))
+      (do
+        (let base (parse_dir dir))
+        (let entries
+          (match (Std.Files.list_dir_kinds base)
+            (items items)
+            ((error err) (error (:mcp.storage (map_list_error err))))))
+        (let (mut count) 0)
+        (let (mut out) (type (Std.Map String Std.Wire.Value)) (Std.Map.empty))
+        (for (entry entries)
+          (match (task_stem (.name entry))
+            (Std.Option.None ())
+            ((Std.Option.Some stem)
+              (do
+                (if (Std.Bool.not (is_lower_hex64 stem))
+                  (error (:mcp.storage "Invalid task file name")))
+                (match (.kind entry)
+                  (Std.Files.DirKind.File ())
+                  (_ (error (:mcp.storage "Task file entry is not a regular file"))))
+                (set count (+ count 1))
+                (if (> count Tasks.capacity)
+                  (error (:mcp.storage "Task storage capacity exceeded")))
+                (let file_path (child_path base (.name entry)))
+                (let raw (read_bounded file_path))
+                (let value
+                  (match (Std.Json.parse_bytes raw)
+                    (parsed parsed)
+                    ((error (:wire.decode _)) (error (:mcp.storage "Task file contains invalid JSON")))))
+                (let id (extract_task_id value))
+                (let expected (digest_id id))
+                (if (!= expected stem)
+                  (error (:mcp.storage "Task file taskId does not match filename")))
+                (if (Std.Map.contains out id)
+                  (error (:mcp.storage "Duplicate task identifier in storage")))
+                (set out (Std.Map.put out (~key id) (~value value)))))))
+        out))
+
+    (fn save
+      (doc "Encode task data as JSON, stage to a sibling temporary file, and atomically rename into place.")
+      ((dir String) (id String) (data Std.Wire.Value))
+      (returns Unit)
+      (effects Std.Files.Write.Service)
+      (errors (:mcp.storage String) :mcp.too_large)
+      (do
+        (let base (parse_dir dir))
+        (let digest (digest_id id))
+        (let embedded (extract_task_id data))
+        (if (!= embedded id)
+          (error (:mcp.storage "Task data taskId does not match identifier")))
+        (let encoded
+          (match (Std.Json.encode_bytes data)
+            (bytes bytes)
+            ((error (:wire.encode _)) (error (:mcp.storage "Failed to encode task data as JSON")))))
+        (if (> (Std.Bytes.len encoded) max_file_bytes)
+          (error :mcp.too_large))
+        (let dest_path (child_path base (task_filename digest)))
+        (let tmp_path (child_path base (temp_filename digest)))
+        (match (Std.Files.remove_file tmp_path)
+          (_ ())
+          ((error :fs.not_found) ())
+          ((error err) (error (:mcp.storage (map_write_error err "clearing temporary task file")))))
+        (match (stage_temp tmp_path encoded)
+          (_ ())
+          ((error (:mcp.storage msg))
+            (do
+              (cleanup_temp tmp_path)
+              (error (:mcp.storage msg)))))
+        (match (Std.Files.rename tmp_path dest_path)
+          (_ ())
+          ((error err)
+            (do
+              (cleanup_temp tmp_path)
+              (error (:mcp.storage (map_write_error err "committing task file"))))))))
+
+    (fn remove
+      (doc "Idempotently remove a task file and any sibling temporary file for id.")
+      ((dir String) (id String))
+      (returns Unit)
+      (effects Std.Files.Write.Service)
+      (errors (:mcp.storage String))
+      (do
+        (let base (parse_dir dir))
+        (let digest (digest_id id))
+        (let dest_path (child_path base (task_filename digest)))
+        (let tmp_path (child_path base (temp_filename digest)))
+        ; Removing the committed file is the last operation that can fail.
+        (match (Std.Files.remove_file tmp_path)
+          (_ ())
+          ((error :fs.not_found) ())
+          ((error err) (error (:mcp.storage (map_write_error err "removing temporary task file")))))
+        (match (Std.Files.remove_file dest_path)
+          (_ ())
+          ((error :fs.not_found) ())
+          ((error err) (error (:mcp.storage (map_write_error err "removing task file")))))))))

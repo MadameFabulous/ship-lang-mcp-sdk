@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a protocol, transport, client, server, or build defect
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the actual behavior and what the MCP 2026-07-28 specification or SDK contract expects.
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Build profile
+      options:
+        - Standard (`make`)
+        - Release (`make release`)
+        - Compact (`make compact`)
+        - Interpreter (`ship test --mode interpreted`)
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command, Ship snippet, or JSON-RPC exchange, plus stderr/exit code.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Linux x86-64, Debian 13, Clang 19.1.7, Node 22"
+    validations:
+      required: true

@@ -1,0 +1,17 @@
+{
+  "name": "ship-mcp-interop-tests",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/server": "2.5.0",
+    "ajv": "8.20.0",
+    "zod": "4.6.7"
+  }
+}

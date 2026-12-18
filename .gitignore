@@ -1,0 +1,19 @@
+# Build outputs and local Ship state
+/.build/
+/.ship/
+*.ship-bundle.lock
+
+# Node test dependencies and logs
+node_modules/
+npm-debug.log*
+
+# Local secrets and environment files
+.env
+.env.*
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

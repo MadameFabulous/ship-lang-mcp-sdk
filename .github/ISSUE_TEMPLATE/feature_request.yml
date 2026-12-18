@@ -1,0 +1,18 @@
+name: Feature request
+description: Propose an MCP capability, API improvement, or build enhancement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or specification requirement
+      description: Link the relevant MCP 2026-07-28 spec section or SEP, or describe the use case.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design
+      description: Describe the API shape, transport behavior, and compatibility constraints.
+    validations:
+      required: true

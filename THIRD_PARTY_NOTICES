@@ -1,0 +1,29 @@
+Third-party notices
+===================
+
+Source distribution
+-------------------
+The MIT license in LICENSE covers this project's own code and documentation.
+Keep both LICENSE and this file with the source. The build downloads Ship and,
+for compact builds, Debian musl-dev. Tests fetch MCP schemas and Node test
+dependencies separately. Each external component retains its own license terms.
+
+Ship and compiled executables
+-----------------------------
+Checked on 17 December 2026 against https://ship-lang.dev/download/,
+https://ship-lang.dev/releases.json, and the source archive for build
+c22fa7bb3bd2043d531ec18d87b5b1bd. No redistribution terms were published for
+the compiler, Std, Mcp, JsonSchema, or the POSIX runtime.
+
+Build locally from the checksum-verified upstream download or a saved archive.
+Defer mirroring Ship, vendoring its libraries, and publishing compiled binaries
+from any profile until Ship's rights holder confirms redistribution terms, as
+every profile links Ship code.
+
+Standard and release builds link against system libraries. Compact builds
+statically link musl and GCC support objects. Any future authorized
+distribution of compact binaries must include .build/compact/musl-copyright,
+copied from usr/share/doc/musl-dev/copyright in Debian musl-dev
+1.2.5-3.1~deb13u1 (MIT, BSD, ISC, and SunPro notices). Debian's GCC startup
+and support objects use GPLv3 with the GCC Runtime Library Exception 3.1
+(see /usr/share/doc/libgcc-14-dev/copyright on Debian 13).

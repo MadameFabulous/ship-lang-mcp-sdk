@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: MCP 2026-07-28 Specification
+    url: https://modelcontextprotocol.io/specification/2026-07-28
+    about: Protocol specification targeted by this SDK
+  - name: MCP SDK Overview
+    url: https://modelcontextprotocol.io/docs/2026-07-28/sdk
+    about: Official MCP SDK ecosystem and tier documentation

@@ -1,0 +1,48 @@
+name: Linux verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  linux:
+    name: Linux x86-64
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: node:22-trixie@sha256:d09116e794549cf944cff440eefab7edd3bc111ee53ecc9cca27dafdc22ad534
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the Ship and SDK toolchains
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          test "$(uname -sm)" = "Linux x86_64"
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            binutils ca-certificates clang clang-19 coreutils curl diffutils dpkg \
+            findutils gcc gzip libc6-dev libsqlite3-dev make mawk pkg-config sed tar util-linux
+
+      - name: Test the SDK and standard profile
+        run: make test test-conformance
+      - name: Run GC stress tests
+        run: make test-gc-stress
+      - name: Test release
+        run: make test-release
+      - name: Test compact
+        run: make test-compact
+
+      # The conformance runner logs temporary OAuth credentials.
+      - name: Remove private traces
+        if: always()
+        run: rm -rf .build/conformance-*
